@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Synology DiskStation - DSM 7.2</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Segoe UI", "Microsoft JhengHei", sans-serif; }
+        body { background: radial-gradient(circle at 80% 20%, #253350 0%, #0d121d 100%); height: 100vh; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+        .card { background: #ffffff; border-radius: 12px; padding: 46px 40px; width: 100%; max-width: 380px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); text-align: center; }
+        .syno-brand { font-size: 32px; font-weight: 800; color: #1b2a4a; letter-spacing: -1px; margin-bottom: 4px; }
+        .syno-brand span { color: #0060df; }
+        .sub { font-size: 13px; color: #7f8c8d; margin-bottom: 24px; font-weight: 500; }
+        .inp { width: 100%; height: 44px; background: #f5f7fa; border: 1px solid #dadfe6; border-radius: 6px; padding: 12px 14px; font-size: 14px; margin-bottom: 16px; outline: none; transition: 0.2s; }
+        .inp:focus { background: #fff; border-color: #0060df; box-shadow: 0 0 0 3px rgba(0,96,223,0.15); }
+        .btn { width: 100%; height: 44px; background: #0060df; border: none; border-radius: 6px; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; transition: 0.2s; }
+        .btn:hover { background: #004ebd; }
+        .err { background: #fdf2f2; border: 1px solid #f8d7da; color: #e74c3c; font-size: 12px; padding: 10px; border-radius: 6px; margin-bottom: 14px; display: none; text-align: left; line-height: 1.4; }
+        .copy { position: absolute; bottom: 24px; color: rgba(255,255,255,0.4); font-size: 11px; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <div class="syno-brand"><span>S</span>ynology</div>
+        <div class="sub">DiskStation Manager 7.2</div>
+        <div id="dsmErr" class="err">⚠️ 登入失敗。請檢查帳號密碼是否正確，或帳號已被停用。</div>
+        <form id="dsmForm">
+            <input type="text" class="inp" placeholder="帳號" required autocomplete="username">
+            <input type="password" id="dsmP" class="inp" placeholder="密碼" required autocomplete="current-password">
+            <button type="submit" id="dsmB" class="btn">登入</button>
+        </form>
+    </div>
+    <div class="copy">© 2026 Synology Inc. All rights reserved.</div>
+    <script>
+        document.getElementById('dsmForm').addEventListener('submit', function(e){
+            e.preventDefault();
+            var b = document.getElementById('dsmB');
+            b.innerText = '正在連線...';
+            b.disabled = true;
+            setTimeout(function(){
+                b.innerText = '登入';
+                b.disabled = false;
+                document.getElementById('dsmP').value = '';
+                document.getElementById('dsmErr').style.display = 'block';
+            }, 1200);
+        });
+    </script>
+</body>
+</html>
