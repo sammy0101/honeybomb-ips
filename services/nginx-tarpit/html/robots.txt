@@ -1,0 +1,9 @@
+User-agent: *
+Disallow: /admin_secret_login/
+Disallow: /config_backup.zip
+Disallow: /qnap_database_backup.sql
+Disallow: /synology_dsm_backup.dss
+Disallow: /secret_backup_database.sql
+Disallow: /grafana_tokens.json
+Disallow: /docker-compose-secrets.yml
+Disallow: /confluence_credentials.xml
