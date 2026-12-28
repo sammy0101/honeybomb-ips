@@ -1,0 +1,85 @@
+services:
+  # =========================================================================
+  # 1. 🚨 主動式威脅防禦核心 (Deception & Active IPS Engine)
+  # =========================================================================
+  ips-engine:
+    image: ghcr.io/${GITHUB_OWNER:?Please set GITHUB_OWNER in .env}/honeybomb-ips-engine:${IMAGE_TAG:-latest}
+    container_name: ips_engine
+    restart: always
+    environment:
+      ABUSEIPDB_API_KEY: "${ABUSEIPDB_API_KEY:-}"
+      WHITELIST_IPS: "${WHITELIST_IPS:-}"
+    volumes:
+      - ${DATA_DIR:-/share/Container/honeybomb}/cowrie-var:/cowrie-var
+      - ${DATA_DIR:-/share/Container/honeybomb}/nginx-deny:/nginx-deny
+
+  # =========================================================================
+  # 2. 🍯 SSH/Telnet 蜜罐服務 (誘餌端)
+  # =========================================================================
+  cowrie:
+    image: ghcr.io/${GITHUB_OWNER:?Please set GITHUB_OWNER in .env}/honeybomb-cowrie:${IMAGE_TAG:-latest}
+    container_name: cowrie_honeypot
+    restart: always
+    environment:
+      - COWRIE_HONEYPOT_CONTENTS_PATH=/cowrie/cowrie-git/var/honeyfs
+      - COWRIE_HONEYPOT_TTYLOG=false
+      - COWRIE_TELNET_ENABLED=true
+      - COWRIE_SSH_LISTEN_ENDPOINTS=haproxy:tcp:2222:interface=0.0.0.0
+      - COWRIE_TELNET_LISTEN_ENDPOINTS=haproxy:tcp:2223:interface=0.0.0.0
+      - PYTHONPATH=/cowrie/cowrie-git/src:/cowrie/cowrie-git/var/custom_python
+      - COWRIE_LOG_STDOUT=no
+    volumes:
+      - ${DATA_DIR:-/share/Container/honeybomb}/cowrie-var:/cowrie/cowrie-git/var
+    depends_on:
+      - ips-engine
+
+  # =========================================================================
+  # 3. 🛡️ 獨立非阻塞 TCP 泥潭隔離容器 (黃金比例 130s+ 拖時間版)
+  # =========================================================================
+  ips-tarpit:
+    image: ghcr.io/${GITHUB_OWNER:?Please set GITHUB_OWNER in .env}/honeybomb-ips-tarpit:${IMAGE_TAG:-latest}
+    container_name: ips_tarpit
+    restart: always
+    depends_on:
+      - ips-engine
+
+  # =========================================================================
+  # 4. 網頁多埠防禦與偽裝入口 (Nginx 核心捕獸夾 —— 0誤炸極簡日誌版)
+  # =========================================================================
+  nginx-tarpit:
+    image: ghcr.io/${GITHUB_OWNER:?Please set GITHUB_OWNER in .env}/honeybomb-nginx-tarpit:${IMAGE_TAG:-latest}
+    container_name: nginx_gzip_bomb
+    restart: always
+    depends_on:
+      - ips-engine
+      - cowrie
+      - ips-tarpit
+    ports:
+      - "22:22"          # SSH 實體埠 (蜜罐/泥坑分流)
+      - "23:23"          # Telnet 實體埠 (蜜罐/泥坑分流)
+      - "80:80"          # QNAP QTS 標準 Web (地雷)
+      - "2000:2000"      # Grafana 備用埠 (地雷)
+      - "3000:3000"      # Grafana 標準埠 (地雷)
+      - "5000:5000"      # Synology DSM HTTP 埠 (地雷)
+      - "5001:5001"      # Synology DSM HTTPS/Web 埠 (地雷)
+      - "6200:6200"      # 紀錄埠 (地雷)
+      - "8000:8000"      # QNAP QTS Web 埠 (地雷)
+      - "8081:8081"      # 備用網頁服務埠 (地雷)
+      - "8090:8090"      # Confluence 埠 (地雷)
+      - "8443:8443"      # Tomcat SSL 埠 (地雷)
+      - "8880:8880"      # Web 管理埠 (地雷)
+      - "9000:9000"      # Portainer 容器管理埠 (地雷)
+      - "51000:51000"    # 本地備份節點埠 (地雷)
+    volumes:
+      - ${DATA_DIR:-/share/Container/honeybomb}/nginx-deny:/etc/nginx/deny
+
+  # =========================================================================
+  # 5. 🧹 蜜罐硬碟維護清理器 (全自動自癒空間守護程式)
+  # =========================================================================
+  cowrie-cleaner:
+    image: ghcr.io/${GITHUB_OWNER:?Please set GITHUB_OWNER in .env}/honeybomb-cowrie-cleaner:${IMAGE_TAG:-latest}
+    container_name: cowrie_cleaner
+    restart: always
+    volumes:
+      - ${DATA_DIR:-/share/Container/honeybomb}/cowrie-var:/cowrie-var
+      - ${DATA_DIR:-/share/Container/honeybomb}/nginx-deny:/nginx-deny
