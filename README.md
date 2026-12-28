@@ -221,8 +221,53 @@ docker image prune -f
 - **常用控制**：
   ```bash
   docker compose restart          # 重啟所有容器
-  docker compose down             # 停止並移除容器（資料夾保留）
+  docker compose stop             # 僅暫停容器（不移除）
   ```
+
+---
+
+## 🧹 移除容器與乾淨重裝教學
+
+### 1. 停止並移除所有容器與舊映像檔
+
+若需要移除服務或解決「容器名稱已存在（`container name is already in use`）」衝突，請依序執行：
+
+```bash
+# 1. 進入部署目錄關閉並移除 Compose 管理的容器與網路（請替換為您的部署目錄路徑）
+cd /opt/honeybomb/honeybomb-ips 2>/dev/null && docker compose down --remove-orphans
+# （若為 QNAP 請改用：cd /share/Container/honeybomb-deploy/honeybomb-ips）
+
+# 2. 強制清除任何同名殘留容器（涵蓋過去手動或舊專案建立的容器）
+docker rm -f ips_engine cowrie_honeypot ips_tarpit nginx_gzip_bomb cowrie_cleaner 2>/dev/null || true
+
+# 3. 清除未使用的映像檔與網路以釋放磁碟空間
+docker network prune -f
+docker image prune -a -f
+```
+
+### 2. 清理設定與資料夾（依需求二選一）
+
+- **選項 A：只移除部署設定（保留封鎖名單、日誌與 5GB `bomb.gzip` 快取，適合重裝或換版）**
+  ```bash
+  # 通用 Linux 範例（視您的安裝路徑調整）
+  rm -rf /opt/honeybomb/honeybomb-ips
+
+  # QNAP NAS 範例
+  # rm -rf /share/Container/honeybomb-deploy
+  ```
+
+- **選項 B：徹底移除歸零（⚠️ 不可逆操作，將永久刪除所有日誌、封鎖名單與 `bomb.gzip`）**
+  ```bash
+  # 通用 Linux 範例（請先確認資料夾內沒有要保留的檔案與 .env 金鑰）
+  rm -rf /opt/honeybomb
+
+  # QNAP NAS 範例
+  # rm -rf /share/Container/honeybomb-deploy
+  # rm -rf /share/Container/honeybomb
+  ```
+
+### 3. 重新安裝
+完成上述步驟後，直接回到上方「**🚀 通用部署教學**」重新拉取設定檔並執行 `docker compose pull && docker compose up -d` 即可完成乾淨重裝。
 
 ---
 
@@ -247,5 +292,6 @@ docker image prune -f
 | **`docker compose pull` 出現 `denied` / `unauthorized`** | 5 個 GHCR Packages 尚未設為 **Public**，請到 GitHub **Packages** 分頁將各套件的 Visibility 改為 Public。 |
 | **`manifest for .../honeybomb-xxx:v1.0.0 not found`** | `.env` 中的 `IMAGE_TAG` 誤加了 `v` 前綴。請將 `IMAGE_TAG=v1.0.0` 改為 `IMAGE_TAG=1.0.0`（或 `latest`）。 |
 | **`Bind for 0.0.0.0:22 failed: port is already allocated`** | 主機原本的 SSH 服務（或防火牆/Nginx/Web 服務）佔用了 Port `22` / `80`，請先更改主機 SSH 埠或釋放對應埠號。 |
+| **`Conflict. The container name "/ips_engine" is already in use`** | 主機上仍有舊版同名容器殘留，請執行上方「**🧹 移除容器與乾淨重裝教學**」中的 `docker rm -f ...` 指令清除後重試。 |
 | **`wget` 下載 Release 出現 `404 Not Found`** | 該 Tag 尚未建立 Release，或 GitHub Actions 的 `release` 階段尚未跑完綠燈，請檢查 **Actions** 頁面進度。 |
 | **`permission denied while trying to connect to the Docker daemon`** | 目前登入帳號無 Docker 執行權限，請在指令前加上 `sudo`，或將使用者加入 `docker` 群組。 |
