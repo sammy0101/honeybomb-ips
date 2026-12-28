@@ -1,0 +1,16 @@
+services:
+  ips-engine:
+    build:
+      context: ./services/ips-engine
+  cowrie:
+    build:
+      context: ./services/cowrie
+  ips-tarpit:
+    build:
+      context: ./services/ips-tarpit
+  nginx-tarpit:
+    build:
+      context: ./services/nginx-tarpit
+  cowrie-cleaner:
+    build:
+      context: ./services/cowrie-cleaner
