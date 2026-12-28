@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Grafana - Observability Platform</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { background-color: #111217; color: #d8d9da; height: 100vh; display: flex; align-items: center; justify-content: center; }
+        .box { width: 100%; max-width: 380px; padding: 36px 32px; background: #181b1f; border-radius: 4px; border: 1px solid #22252b; box-shadow: 0 16px 36px rgba(0,0,0,0.6); }
+        .icon { width: 44px; height: 44px; margin: 0 auto 12px; display: block; }
+        .h1 { font-size: 22px; font-weight: 600; color: #fff; margin-bottom: 6px; text-align: center; }
+        .h2 { font-size: 13px; color: #8e8e9e; margin-bottom: 24px; text-align: center; }
+        .lbl { display: block; font-size: 12px; font-weight: 500; color: #c7c7d4; margin-bottom: 6px; }
+        .inp { width: 100%; height: 38px; background: #0b0c0e; border: 1px solid #2c3235; border-radius: 3px; color: #fff; padding: 8px 12px; margin-bottom: 16px; outline: none; }
+        .inp:focus { border-color: #f05a28; box-shadow: 0 0 0 1px #f05a28; }
+        .btn { width: 100%; height: 38px; background: #f05a28; border: none; border-radius: 3px; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
+        .btn:hover { background: #d94b1c; }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <svg class="icon" viewBox="0 0 50 50">
+            <circle cx="25" cy="25" r="22" fill="#F05A28"/>
+            <path d="M16 25a9 9 0 0 1 18 0 9 9 0 0 1-18 0" fill="#fff"/>
+        </svg>
+        <div class="h1">Welcome to Grafana</div>
+        <div class="h2">Enterprise Metrics & Infrastructure Dashboard</div>
+        <form id="gf">
+            <label class="lbl">Email or username</label>
+            <input type="text" class="inp" placeholder="admin" required>
+            <label class="lbl">Password</label>
+            <input type="password" class="inp" required>
+            <button type="submit" class="btn">Log in</button>
+        </form>
+    </div>
+    <script>
+        document.getElementById('gf').addEventListener('submit', function(e){
+            e.preventDefault();
+            alert('Invalid username or password.');
+        });
+    </script>
+</body>
+</html>
