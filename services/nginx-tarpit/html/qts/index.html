@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QTS 5.2 - Turbo NAS</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft JhengHei", sans-serif; }
+        body {
+            background: radial-gradient(circle at 50% 35%, #183354 0%, #0a1726 100%);
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            color: #fff;
+        }
+        .ambient-glow {
+            position: absolute;
+            width: 600px;
+            height: 600px;
+            background: radial-gradient(circle, rgba(0, 164, 228, 0.1) 0%, rgba(0,0,0,0) 70%);
+            pointer-events: none;
+        }
+        .qts-card {
+            background: rgba(15, 26, 43, 0.82);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border-radius: 16px;
+            width: 100%;
+            max-width: 390px;
+            padding: 46px 36px;
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+            text-align: center;
+            position: relative;
+            z-index: 10;
+        }
+        .qts-logo-svg {
+            width: 168px;
+            height: auto;
+            margin: 0 auto 12px;
+            display: block;
+        }
+        .qts-sub {
+            font-size: 13px;
+            color: #94a3b8;
+            letter-spacing: 0.3px;
+            margin-bottom: 28px;
+            font-weight: 400;
+        }
+        .form-group {
+            margin-bottom: 16px;
+            text-align: left;
+        }
+        .form-group label {
+            display: block;
+            font-size: 12px;
+            color: #cbd5e1;
+            margin-bottom: 6px;
+            font-weight: 500;
+        }
+        .qts-input {
+            width: 100%;
+            height: 42px;
+            background: rgba(11, 20, 34, 0.75);
+            border: 1px solid #2d3e53;
+            border-radius: 6px;
+            padding: 10px 14px;
+            font-size: 14px;
+            color: #fff;
+            outline: none;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .qts-input:focus {
+            border-color: #00a4e4;
+            box-shadow: 0 0 0 3px rgba(0, 164, 228, 0.25);
+            background: rgba(11, 20, 34, 0.95);
+        }
+        .qts-btn {
+            width: 100%;
+            height: 44px;
+            background: #0099db;
+            border: none;
+            border-radius: 6px;
+            color: #fff;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            margin-top: 12px;
+            transition: background 0.2s, transform 0.1s;
+        }
+        .qts-btn:hover { background: #0088c4; }
+        .qts-btn:active { transform: scale(0.99); }
+        .error-box {
+            background: rgba(239, 68, 68, 0.15);
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            color: #fca5a5;
+            font-size: 12.5px;
+            padding: 10px 12px;
+            border-radius: 6px;
+            margin-bottom: 16px;
+            display: none;
+            text-align: left;
+            line-height: 1.4;
+        }
+        .footer {
+            position: absolute;
+            bottom: 20px;
+            font-size: 11px;
+            color: #64748b;
+            letter-spacing: 0.5px;
+        }
+    </style>
+</head>
+<body>
+    <div class="ambient-glow"></div>
+    <div class="qts-card">
+        <svg class="qts-logo-svg" viewBox="0 0 160 38" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M22 3.5C9.85 3.5 0 11.2 0 20.7C0 30.2 9.85 37.9 22 37.9C26.7 37.9 31 36.8 34.6 34.8L40 37.5L38.2 32.2C41.8 29.1 44 25.1 44 20.7C44 11.2 34.15 3.5 22 3.5ZM22 30.5C14.8 30.5 9 26.1 9 20.7C9 15.3 14.8 10.9 22 10.9C29.2 10.9 35 15.3 35 20.7C35 26.1 29.2 30.5 22 30.5Z" fill="#FFFFFF"/>
+            <path d="M51 4.5H60.5L74.5 25.5V4.5H83V36.5H74L59.5 15.2V36.5H51V4.5Z" fill="#FFFFFF"/>
+            <path d="M106.5 4.5H96.5L84.5 36.5H93.8L96.2 29.8H106.8L109.2 36.5H118.5L106.5 4.5ZM98.8 22.5L101.5 14.8L104.2 22.5H98.8Z" fill="#FFFFFF"/>
+            <path d="M125 4.5H144C151.5 4.5 157 9.2 157 16C157 22.8 151.5 27.5 144 27.5H134V36.5H125V4.5ZM134 20.2H143.2C147 20.2 148.8 18.5 148.8 16C148.8 13.5 147 11.8 143.2 11.8H134V20.2Z" fill="#FFFFFF"/>
+        </svg>
+        <div class="qts-sub">QTS 5.2 (Storage & Cloud Gateway)</div>
+        <div id="qtsError" class="error-box">⚠️ 登入失敗。請檢查您的使用者名稱或密碼是否正確（錯誤碼: -2）。</div>
+        <form id="qtsForm">
+            <div class="form-group">
+                <label>使用者名稱</label>
+                <input type="text" id="qUser" class="qts-input" placeholder="輸入管理者或網域帳號" required autocomplete="username">
+            </div>
+            <div class="form-group">
+                <label>密碼</label>
+                <input type="password" id="qPass" class="qts-input" placeholder="輸入密碼" required autocomplete="current-password">
+            </div>
+            <button type="submit" id="qBtn" class="qts-btn">登入</button>
+        </form>
+    </div>
+    <div class="footer">Copyright © 2026 QNAP Systems, Inc. All Rights Reserved.</div>
+    <script>
+        document.getElementById('qtsForm').addEventListener('submit', function(e){
+            e.preventDefault();
+            var b = document.getElementById('qBtn');
+            b.innerText = '驗證憑證中...';
+            b.disabled = true;
+            setTimeout(function(){
+                b.innerText = '登入';
+                b.disabled = false;
+                document.getElementById('qPass').value = '';
+                document.getElementById('qtsError').style.display = 'block';
+            }, 1200);
+        });
+    </script>
+</body>
+</html>
