@@ -46,6 +46,7 @@ jobs:
         run: |
           GITHUB_OWNER=test IMAGE_TAG=latest docker compose config -q
           GITHUB_OWNER=test IMAGE_TAG=latest docker compose -f docker-compose.yml -f docker-compose.build.yml config -q
+          docker compose -f docker-compose.container-station.yml config -q
 
   # 第二階段：建置多架構 Docker Image 並推送至 GHCR (支援 x86_64 與 ARM64)
   build-and-push:
@@ -106,7 +107,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # 第三階段：發佈 Tag 時自動打包 GitHub Release 部署包
+  # 第三階段：發佈 Tag 時自動打包 GitHub Release 部署包（含 Container Station 專用版）
   release:
     needs: build-and-push
     if: startsWith(github.ref, 'refs/tags/v')
@@ -123,6 +124,10 @@ jobs:
           sed -e "s/your_github_username_lowercase/${OWNER_LC}/g" \
               -e "s/IMAGE_TAG=latest/IMAGE_TAG=${GITHUB_REF_NAME}/g" \
               .env.example > dist/honeybomb-ips/.env.example
+
+          sed -e "s/<YOUR_GITHUB_OWNER_LOWERCASE>/${OWNER_LC}/g" \
+              -e "s/:latest/:${GITHUB_REF_NAME#v}/g" \
+              docker-compose.container-station.yml > dist/honeybomb-ips/docker-compose.container-station.yml
 
           cd dist
           tar -czvf "honeybomb-ips-${GITHUB_REF_NAME}.tar.gz" honeybomb-ips
