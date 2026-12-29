@@ -308,11 +308,11 @@ def tail_file(filepath):
                         if stat.st_ino != inode or stat.st_size < current_pos:
                             break
                         f.seek(current_pos)
-                        time.sleep(0.5)
+                        time.sleep(0.2)
                         continue
                     if not line.endswith('\n'):
                         f.seek(current_pos)
-                        time.sleep(0.2)
+                        time.sleep(0.1)
                         continue
                     yield line
         except Exception as e:
@@ -332,11 +332,11 @@ def parse_nginx_line(line):
     status = int(match.group('status'))
     bytes_sent = int(match.group('bytes'))
     if not req:
-        return ip, "", "", status, bytes_sent
+        return ip, "", "", status, bytes_sent, ""
     parts = req.split()
     method = parts[0] if len(parts) >= 1 else ""
     url = parts[1] if len(parts) >= 2 else ""
-    return ip, method, url, status, bytes_sent
+    return ip, method, url, status, bytes_sent, req
 
 def monitor_cowrie():
     print("SSH/Telnet 蜜罐監管執行緒已啟動...", flush=True)
@@ -578,17 +578,28 @@ def monitor_nginx():
         '/webapi/', '/v3_menu/', '/cgi-bin/', '/boaform/', '/hnap1',
         '/actuator', '/solr/', '/mifs/'
     )
+    socks_regex = re.compile(r'^(?:\\x04\\x0[12]|\\x05\\x0[1-9])')
 
     for line in tail_file(nginx_access_log):
         try:
             result = parse_nginx_line(line)
             if not result:
                 continue
-            ip, method, url, status, bytes_sent = result
-            if is_whitelisted(ip):
+            ip, method, url, status, bytes_sent, raw_req = result
+            if is_whitelisted(ip) or ip in blocked_ips:
                 continue
 
-            if status == 408 or not url:
+            if status == 408 or not raw_req:
+                continue
+
+            if socks_regex.match(raw_req):
+                proto_ver = "SOCKS4" if raw_req.startswith(r'\x04') else "SOCKS5"
+                if block_ip_locally(ip, f"{proto_ver} Open Proxy Probe"):
+                    description = f"{proto_ver} open proxy probe targeting HTTP port."
+                    report_ip_async(ip, description, "9,15,21")
+                continue
+
+            if not url:
                 continue
 
             clean_url = url.split('?')[0]
@@ -631,7 +642,7 @@ def monitor_nginx():
 
             current_time = time.time()
             with state_lock:
-                lst = [t for t in web_triggers.get(ip, []) if current_time - t <= 600]
+                lst = [t for t in web_triggers.get(ip, []) if current_time - t <= 86400]
                 lst.append(current_time)
                 web_triggers[ip] = lst
                 attempts_count = len(lst)
@@ -715,7 +726,7 @@ def auto_unban_worker():
                     (failed_logins, 86400),
                     (successful_logins, 86400),
                     (command_triggers, 86400),
-                    (web_triggers, 600),
+                    (web_triggers, 86400),
                     (last_tarpit_log_time, 600),
                     (last_kill_sent, 60),
                 ):
