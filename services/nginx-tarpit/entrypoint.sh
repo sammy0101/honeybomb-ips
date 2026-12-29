@@ -25,7 +25,7 @@ done
   echo "[Nginx-Watcher] 自主監控重載守護程序已啟動..."
   LAST_HASH=$(md5sum /etc/nginx/deny/blockips.conf /etc/nginx/deny/whitelist.conf 2>/dev/null | md5sum | awk '{print $1}')
   while true; do
-      sleep 2
+      sleep 0.5
       CURRENT_HASH=$(md5sum /etc/nginx/deny/blockips.conf /etc/nginx/deny/whitelist.conf 2>/dev/null | md5sum | awk '{print $1}')
       if [ "$CURRENT_HASH" != "$LAST_HASH" ]; then
           if nginx -t >/dev/null 2>&1; then
