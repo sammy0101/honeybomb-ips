@@ -1,5 +1,4 @@
-import json, time, os, re, threading, gc, gzip, io, http.server, ipaddress, socket, urllib.request, urllib.parse, sys, traceback, fcntl
-from http.server import ThreadingHTTPServer
+import json, time, os, re, threading, gc, gzip, io, asyncio, ipaddress, urllib.request, urllib.parse, fcntl
 
 api_key = os.getenv('ABUSEIPDB_API_KEY', '').strip()
 whitelist_env = os.getenv('WHITELIST_IPS', '')
@@ -24,7 +23,9 @@ blocked_ips = set()
 write_lock = threading.Lock()
 state_lock = threading.Lock()
 whitelist_lock = threading.Lock()
-tarpit_semaphore = threading.Semaphore(500)
+
+MAX_TARPIT_CONNECTIONS = 2000
+active_tarpit_connections = 0
 
 custom_whitelist_nets = []
 for entry in whitelist_env.split(','):
@@ -156,73 +157,87 @@ try:
 except Exception as e:
     print(f"[地雷裝填-錯誤] 地雷包製備失敗: {e}", flush=True)
 
-class EndlessTarpitHandler(http.server.BaseHTTPRequestHandler):
-    def log_message(self, format, *args):
-        pass
+bomb_view = memoryview(gzip_bomb_member)
 
-    def do_HEAD(self):
+async def handle_tarpit_http(reader, writer):
+    global active_tarpit_connections
+    if active_tarpit_connections >= MAX_TARPIT_CONNECTIONS:
         try:
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/html')
-            self.send_header('Content-Encoding', 'gzip')
-            self.send_header('X-Tarpit', 'HoneyBomb-Concatenated-5GB')
-            self.send_header('Connection', 'close')
-            self.end_headers()
-        except Exception:
-            pass
-
-    def do_GET(self):
-        if not tarpit_semaphore.acquire(blocking=False):
-            try:
-                self.send_response(503)
-                self.send_header('Connection', 'close')
-                self.end_headers()
-            except Exception:
-                pass
-            return
-        try:
-            self.connection.settimeout(30)
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/html')
-            self.send_header('Content-Encoding', 'gzip')
-            self.send_header('X-Tarpit', 'HoneyBomb-Concatenated-5GB')
-            self.send_header('Connection', 'close')
-            self.end_headers()
-
-            chunk_size = 262144
-            member_len = len(gzip_bomb_member)
-            while True:
-                for offset in range(0, member_len, chunk_size):
-                    self.wfile.write(gzip_bomb_member[offset:offset + chunk_size])
-                    self.wfile.flush()
-        except (ConnectionResetError, BrokenPipeError, TimeoutError, socket.timeout):
-            pass
+            writer.write(b"HTTP/1.0 503 Service Unavailable\r\nConnection: close\r\n\r\n")
+            await asyncio.wait_for(writer.drain(), timeout=5.0)
         except Exception:
             pass
         finally:
-            tarpit_semaphore.release()
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
+            except Exception:
+                pass
+        return
 
-    do_POST = do_GET
-    do_PUT = do_GET
-    do_DELETE = do_GET
-    do_OPTIONS = do_GET
-    do_CONNECT = do_GET
-    do_TRACE = do_GET
-    do_PATCH = do_GET
+    active_tarpit_connections += 1
+    try:
+        raw = bytearray()
+        while len(raw) < 16384:
+            chunk = await asyncio.wait_for(reader.read(4096), timeout=10.0)
+            if not chunk:
+                break
+            raw.extend(chunk)
+            if b'\r\n\r\n' in raw or b'\n\n' in raw:
+                break
 
-class EndlessTarpitServer(ThreadingHTTPServer):
-    daemon_threads = True
-    allow_reuse_address = True
+        if not raw:
+            return
 
-    def handle_error(self, request, client_address):
-        exc_type, exc_value, exc_tb = sys.exc_info()
-        if exc_type is not None:
-            if issubclass(exc_type, (BrokenPipeError, ConnectionResetError, TimeoutError, socket.timeout)):
-                return
-            print("-" * 40, flush=True)
-            print(f"Exception from {client_address}:", flush=True)
-            traceback.print_exception(exc_type, exc_value, exc_tb)
-            print("-" * 40, flush=True)
+        first_line = bytes(raw).splitlines()[0].decode('latin-1', errors='ignore')
+        parts = first_line.split()
+        method = parts[0].upper() if parts else "GET"
+
+        headers = (
+            b"HTTP/1.0 200 OK\r\n"
+            b"Content-Type: text/html\r\n"
+            b"Content-Encoding: gzip\r\n"
+            b"X-Tarpit: HoneyBomb-Concatenated-5GB\r\n"
+            b"Connection: close\r\n\r\n"
+        )
+        writer.write(headers)
+        await asyncio.wait_for(writer.drain(), timeout=10.0)
+
+        if method == "HEAD":
+            return
+
+        member_len = len(bomb_view)
+        if member_len == 0:
+            return
+
+        chunk_size = 262144
+        while True:
+            for offset in range(0, member_len, chunk_size):
+                writer.write(bomb_view[offset:offset + chunk_size])
+                await asyncio.wait_for(writer.drain(), timeout=30.0)
+    except (ConnectionResetError, BrokenPipeError, TimeoutError, asyncio.TimeoutError, OSError):
+        pass
+    except Exception:
+        pass
+    finally:
+        active_tarpit_connections -= 1
+        try:
+            writer.close()
+            await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
+        except Exception:
+            pass
+
+async def serve_endless_http():
+    server = await asyncio.start_server(
+        handle_tarpit_http, host='0.0.0.0', port=9999,
+        backlog=8192, reuse_address=True
+    )
+    print("[地雷監聽] 網頁 Gzip 串流地雷服務 (Asyncio 零複製 2000 併發版) 已於 Port 9999 啟動...", flush=True)
+    async with server:
+        await server.serve_forever()
+
+def start_endless_server():
+    asyncio.run(serve_endless_http())
 
 def send_kill_signal(ip, force=False):
     now = time.time()
@@ -796,11 +811,6 @@ def auto_unban_worker():
                         print(f"[自動解封] 🔓 IP {ip} 已移出封鎖名單。", flush=True)
         except Exception as e:
             print(f"[IPS-UNBAN-ERROR] Loop failed: {e}", flush=True)
-
-def start_endless_server():
-    print("[地雷監聽] 網頁 Gzip 串流地雷服務已於 Port 9999 啟動...", flush=True)
-    server = EndlessTarpitServer(('0.0.0.0', 9999), EndlessTarpitHandler)
-    server.serve_forever()
 
 if __name__ == '__main__':
     write_nginx_whitelist()
