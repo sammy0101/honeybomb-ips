@@ -52,8 +52,8 @@ http://{my_ip}:9000/docker-compose-secrets.yml
 print("跨服務金絲雀地雷文件注入成功！")
 '
 
-echo "正在套用最小化安全權限 (775 / 664) 並對齊容器 UID..."
-chown -R 1000:1000 /cowrie-var
+echo "正在套用最小化安全權限 (775 / 664) 並對齊容器 UID (cowrie=999, nginx=101)..."
+chown -R 999:999 /cowrie-var
 chmod -R 775 /cowrie-var
 chmod 666 /cowrie-var/log/cowrie/cowrie.json
 chmod 666 /cowrie-var/kill_ips.txt
