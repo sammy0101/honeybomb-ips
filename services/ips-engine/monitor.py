@@ -335,7 +335,10 @@ def tail_file(filepath):
             time.sleep(2)
 
 def parse_nginx_line(line):
-    match = re.search(r'^(?P<ip>\S+).*?"(?P<req>.*?)"\s+(?P<status>\d+)\s+(?P<bytes>\d+)', line)
+    match = re.search(
+        r'^(?P<ip>\S+).*?"(?P<req>.*?)"\s+(?P<status>\d+)\s+(?P<bytes>\d+)(?:\s+"[^"]*"\s+"(?P<ua>[^"]*)")?',
+        line
+    )
     if not match:
         return None
     ip_raw = match.group('ip')
@@ -346,12 +349,13 @@ def parse_nginx_line(line):
     req = match.group('req').strip()
     status = int(match.group('status'))
     bytes_sent = int(match.group('bytes'))
+    ua = (match.group('ua') or '').strip()
     if not req:
-        return ip, "", "", status, bytes_sent, ""
+        return ip, "", "", status, bytes_sent, "", ua
     parts = req.split()
     method = parts[0] if len(parts) >= 1 else ""
     url = parts[1] if len(parts) >= 2 else ""
-    return ip, method, url, status, bytes_sent, req
+    return ip, method, url, status, bytes_sent, req, ua
 
 def monitor_cowrie():
     print("SSH/Telnet 蜜罐監管執行緒已啟動...", flush=True)
@@ -593,6 +597,18 @@ def monitor_nginx():
         '/webapi/', '/v3_menu/', '/cgi-bin/', '/boaform/', '/hnap1',
         '/actuator', '/solr/', '/mifs/'
     )
+    high_risk_regex = re.compile(
+        r'^/(?:\.git|\.env|\.claude|\.cursor|\.vscode|mcp(?:$|/|-|_)|sse(?:$|/|-|_)|v1/(?:models|chat|completions|embeddings|messages)|wp-admin|wp-login|wp-content|wp-includes|webapi|v3_menu|cgi-bin|actuator|phpmyadmin|pma|myadmin|mifs|solr|autodiscover|vendor|jenkins|hudson|boaform|HNAP1|owa|ecp)',
+        re.IGNORECASE
+    )
+    dangerous_ext_regex = re.compile(
+        r'\.(?:php|cgi|asp|aspx|jsp|sh|py|pl|env|git|htaccess|htpasswd|sql|bak|old|orig|swp|rar|7z|dss)$',
+        re.IGNORECASE
+    )
+    bad_bot_regex = re.compile(
+        r'(?:SynologyAuth|sqlmap|nikto|nmap|nuclei|zgrab|zmap|masscan|gobuster|dirbuster|feroxbuster|wfuzz|ffuf|hydra|medusa|Acunetix|Netsparker|Havij|ZmEu|Morfeus)',
+        re.IGNORECASE
+    )
     socks_regex = re.compile(r'^(?:\\x04\\x0[12]|\\x05\\x0[1-9])')
 
     for line in tail_file(nginx_access_log):
@@ -600,7 +616,7 @@ def monitor_nginx():
             result = parse_nginx_line(line)
             if not result:
                 continue
-            ip, method, url, status, bytes_sent, raw_req = result
+            ip, method, url, status, bytes_sent, raw_req, ua = result
             if is_whitelisted(ip) or ip in blocked_ips:
                 continue
 
@@ -612,6 +628,13 @@ def monitor_nginx():
                 if block_ip_locally(ip, f"{proto_ver} Open Proxy Probe"):
                     description = f"{proto_ver} open proxy probe targeting HTTP port."
                     report_ip_async(ip, description, "9,15,21")
+                continue
+
+            if ua and ua != '-' and bad_bot_regex.search(ua):
+                ua_preview = ua[:80]
+                if block_ip_locally(ip, f"Malicious Scanner User-Agent ({ua_preview})"):
+                    description = f"Automated vulnerability scanner detected (User-Agent: '{ua_preview}', Path: '{url or raw_req[:60]}')."
+                    report_ip_async(ip, description, "15,19,21")
                 continue
 
             if not url:
@@ -632,7 +655,7 @@ def monitor_nginx():
                 r'^/(?:mcp|sse)(?:$|/|-|_)|^/(?:v1/chat/completions|v1/models|v1/completions|v1/embeddings|v1/messages|api/tags|api/generate|api/pull|api/v1/validate/code|\.claude|\.cursor|\.vscode/mcp\.json|\.credentials\.json|\.well-known/agent\.json)',
                 clean_lower
             ))
-            is_high_risk_path = any(p in clean_lower for p in high_risk_paths)
+            is_high_risk_path = bool(high_risk_regex.match(clean_url)) or any(p in clean_lower for p in high_risk_paths)
 
             if method == 'CONNECT' or is_open_proxy or is_ai_probe or is_high_risk_path:
                 if method == 'CONNECT' or is_open_proxy:
@@ -653,6 +676,14 @@ def monitor_nginx():
                 continue
 
             if clean_lower in benign_exact or benign_regex.match(clean_lower):
+                continue
+
+            if dangerous_ext_regex.search(clean_lower):
+                reason = f"High-Risk Web Extension Probe ({clean_url})"
+                desc = f"Automated exploit/script path probing targeting '{url}'."
+                cats = "15,18,19,21" if ("login" in clean_lower or "auth" in clean_lower) else "15,19,21"
+                if block_ip_locally(ip, reason):
+                    report_ip_async(ip, desc, cats)
                 continue
 
             current_time = time.time()
