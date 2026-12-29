@@ -1,6 +1,8 @@
 #!/bin/sh
 set -e
 
+ulimit -n 65535 2>/dev/null || true
+
 mkdir -p /cowrie-var/log/cowrie
 mkdir -p /cowrie-var/lib/cowrie/downloads
 mkdir -p /cowrie-var/lib/cowrie/db
