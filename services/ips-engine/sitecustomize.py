@@ -50,7 +50,10 @@ except Exception as e:
 try:
     import twisted.internet.tcp
     import socket
+    from twisted.internet.address import IPv4Address, IPv6Address
+
     original_getPeer = twisted.internet.tcp.Server.getPeer
+    original_getHost = twisted.internet.tcp.Server.getHost
 
     def patched_getPeer(self):
         cached = getattr(self, '_cached_real_peer', None)
@@ -67,18 +70,41 @@ try:
                         if len(parts) >= 6:
                             real_ip = parts[2]
                             real_port = int(parts[4])
-                            from twisted.internet.address import IPv4Address, IPv6Address
                             addr = IPv6Address('TCP', real_ip, real_port) if ":" in real_ip else IPv4Address('TCP', real_ip, real_port)
                             self._cached_real_peer = addr
                             return addr
         except Exception:
             pass
-        return original_getPeer(self)
+        if hasattr(self, 'socket') and self.socket:
+            try:
+                peer = original_getPeer(self)
+                self._cached_fallback_peer = peer
+                return peer
+            except Exception:
+                pass
+        fallback = getattr(self, '_cached_fallback_peer', None)
+        if fallback is not None:
+            return fallback
+        return IPv4Address('TCP', '0.0.0.0', 0)
+
+    def patched_getHost(self):
+        if hasattr(self, 'socket') and self.socket:
+            try:
+                host = original_getHost(self)
+                self._cached_host_addr = host
+                return host
+            except Exception:
+                pass
+        cached = getattr(self, '_cached_host_addr', None)
+        if cached is not None:
+            return cached
+        return IPv4Address('TCP', '0.0.0.0', 0)
 
     twisted.internet.tcp.Server.getPeer = patched_getPeer
-    print("[PATCH] Master-Class Socket MSG_PEEK proxy patch applied successfully.", file=sys.stderr, flush=True)
+    twisted.internet.tcp.Server.getHost = patched_getHost
+    print("[PATCH] Master-Class Socket MSG_PEEK proxy & safe getHost patch applied successfully.", file=sys.stderr, flush=True)
 except Exception as e:
-    print(f"[PATCH-ERROR] Failed to patch MSG_PEEK getPeer: {e}", file=sys.stderr, flush=True)
+    print(f"[PATCH-ERROR] Failed to patch MSG_PEEK getPeer/getHost: {e}", file=sys.stderr, flush=True)
 
 try:
     import twisted.internet.tcp
@@ -96,6 +122,12 @@ try:
         original_init(self, *args, **kwargs)
         try:
             active_connections.add(self)
+        except Exception:
+            pass
+        try:
+            if hasattr(self, 'socket') and self.socket:
+                self._cached_host_addr = original_getHost(self)
+                self._cached_fallback_peer = original_getPeer(self)
         except Exception:
             pass
 
