@@ -1,0 +1,56 @@
+name: Cleanup Old GHCR Versions
+
+on:
+  # 每週日凌晨 03:00 (UTC) 自動清理一次
+  schedule:
+    - cron: "0 3 * * 0"
+  # 支援隨時在 Actions 頁面手動一鍵執行（內建 dry_run 安全煞車）
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "安全試跑（打勾只列出將刪除項目，不實際刪除）"
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - honeybomb-ips-engine
+          - honeybomb-cowrie
+          - honeybomb-ips-tarpit
+          - honeybomb-nginx-tarpit
+          - honeybomb-cowrie-cleaner
+    steps:
+      # 第一步：清理過期的 sha-* 暫存標籤（僅保留最新 1 筆 sha-*；絕不動 latest 與 1.0.x）
+      - name: Prune old sha-* tags
+        uses: snok/container-retention-policy@v3.1.0
+        with:
+          account: user
+          token: ${{ secrets.GITHUB_TOKEN }}
+          image-names: ${{ matrix.package }}
+          image-tags: "sha-*"
+          tag-selection: tagged
+          keep-n-most-recent: 1
+          cut-off: 10m
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+
+      # 第二步：清理孤立的無標籤層（v3.1.0 會自動保護 latest / 1.0.x 所指向的 amd64/arm64 子層）
+      - name: Prune orphaned untagged layers (multi-arch safe)
+        uses: snok/container-retention-policy@v3.1.0
+        with:
+          account: user
+          token: ${{ secrets.GITHUB_TOKEN }}
+          image-names: ${{ matrix.package }}
+          tag-selection: untagged
+          keep-n-most-recent: 0
+          cut-off: 10m
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
