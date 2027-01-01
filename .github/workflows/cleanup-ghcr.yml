@@ -12,6 +12,16 @@ on:
         required: true
         type: boolean
         default: true
+      keep_releases:
+        description: "除了 latest 外，保留最新幾個正式版號（預設 1，例如只留 1.0.2）"
+        required: true
+        type: string
+        default: "1"
+      keep_minutes:
+        description: "保留最近幾分鐘內剛建立的版本（預設 60 分鐘）"
+        required: true
+        type: string
+        default: "60"
 
 permissions:
   contents: read
@@ -30,27 +40,113 @@ jobs:
           - honeybomb-nginx-tarpit
           - honeybomb-cowrie-cleaner
     steps:
-      # 第一步：清理過期的 sha-* 暫存標籤（僅保留最新 1 筆 sha-*；絕不動 latest 與 1.0.x）
-      - name: Prune old sha-* tags
-        uses: snok/container-retention-policy@v3.1.0
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
         with:
-          account: user
-          token: ${{ secrets.GITHUB_TOKEN }}
-          image-names: ${{ matrix.package }}
-          image-tags: "sha-*"
-          tag-selection: tagged
-          keep-n-most-recent: 1
-          cut-off: 10m
-          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      # 第二步：清理孤立的無標籤層（v3.1.0 會自動保護 latest / 1.0.x 所指向的 amd64/arm64 子層）
-      - name: Prune orphaned untagged layers (multi-arch safe)
-        uses: snok/container-retention-policy@v3.1.0
-        with:
-          account: user
-          token: ${{ secrets.GITHUB_TOKEN }}
-          image-names: ${{ matrix.package }}
-          tag-selection: untagged
-          keep-n-most-recent: 0
-          cut-off: 10m
-          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+      - name: Keep only latest + newest release (multi-arch safe)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PKG: ${{ matrix.package }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
+          KEEP_RELEASES: ${{ github.event_name == 'workflow_dispatch' && inputs.keep_releases || '1' }}
+          KEEP_MINUTES: ${{ github.event_name == 'workflow_dispatch' && inputs.keep_minutes || '60' }}
+        run: |
+          set -euo pipefail
+          OWNER_LC=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          NOW_EPOCH=$(date -u +%s)
+          CUTOFF_EPOCH=$((NOW_EPOCH - KEEP_MINUTES * 60))
+
+          echo "=== Scanning package: ${OWNER_LC}/${PKG} (dry_run=${DRY_RUN}, keep_releases=${KEEP_RELEASES}, keep_minutes=${KEEP_MINUTES}) ==="
+
+          # 1. 取得該套件全部版本（合併分頁）
+          gh api --paginate "/user/packages/container/${PKG}/versions?per_page=100" \
+            | jq -s 'add // []' > versions.json
+
+          TOTAL=$(jq 'length' versions.json)
+          echo "Total versions found: ${TOTAL}"
+
+          # 2. 找出要保留的 Tag 版本：
+          #    (a) 帶有 "latest" 標籤的版本
+          #    (b) 語意化版號 (X.Y.Z) 中最新的 KEEP_RELEASES 筆（例如 1.0.3 > 1.0.2 > 1.0.1 > 1.0.0）
+          jq -r --argjson keep_n "${KEEP_RELEASES}" '
+            def max_semver:
+              [ .[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | split(".") | map(tonumber) ]
+              | max // null;
+
+            (
+              [ .[]
+                | select((.metadata.container.tags // []) | index("latest") != null)
+                | { id, name, tags: (.metadata.container.tags // []) }
+              ]
+            ) as $latest_items
+            | (
+              [ .[]
+                | . as $v
+                | (($v.metadata.container.tags // []) | max_semver) as $sv
+                | select($sv != null)
+                | { id: $v.id, name: $v.name, tags: ($v.metadata.container.tags // []), sv: $sv, ts: ($v.created_at | fromdateiso8601) }
+              ]
+              | sort_by([.sv[0], .sv[1], .sv[2], .ts])
+              | reverse
+              | .[0:$keep_n]
+              | map({ id, name, tags })
+            ) as $release_items
+            | ($latest_items + $release_items)
+            | unique_by(.id)
+            | .[]
+            | "\(.id) \(.name) \(.tags | join(","))"
+          ' versions.json > kept_tagged.txt
+
+          # 3. 查詢保留版本底下指向的所有多架構子層 (amd64 / arm64 / attestation)，加入保護清單（Fail-Closed）
+          : > protected_digests.txt
+          while read -r VID DIGEST TAGS; do
+            [ -z "${DIGEST:-}" ] && continue
+            echo "[PROTECT-PARENT] id=${VID} digest=${DIGEST} tags=${TAGS}"
+            echo "${DIGEST}" >> protected_digests.txt
+
+            if ! MANIFEST_JSON=$(docker manifest inspect "ghcr.io/${OWNER_LC}/${PKG}@${DIGEST}" 2>/dev/null); then
+              echo "::error::Failed to inspect manifest for ${PKG}@${DIGEST}. Aborting cleanup to prevent breaking multi-arch images!"
+              exit 1
+            fi
+            echo "${MANIFEST_JSON}" | jq -r '.manifests[]?.digest // empty' >> protected_digests.txt
+          done < kept_tagged.txt
+
+          # 額外保護最近 KEEP_MINUTES 分鐘內剛建立的版本（避免誤刪正在推送中的暫存層）
+          jq -r --argjson cutoff "${CUTOFF_EPOCH}" '
+            .[]
+            | select((.created_at | fromdateiso8601) >= $cutoff)
+            | .name
+          ' versions.json >> protected_digests.txt
+
+          sort -u protected_digests.txt -o protected_digests.txt
+          echo "Protected digests count: $(wc -l < protected_digests.txt)"
+
+          # 4. 篩選所有早於保留時間且不在保護清單內的舊版本（包含舊版 1.0.0/1.0.1、舊 sha-*、孤立 untagged）
+          jq -r --argjson cutoff "${CUTOFF_EPOCH}" '
+            .[]
+            | select((.created_at | fromdateiso8601) < $cutoff)
+            | "\(.id) \(.name) \((.metadata.container.tags // []) | if length > 0 then join(",") else "untagged" end)"
+          ' versions.json > candidates.txt
+
+          DELETED_COUNT=0
+          while read -r VID DIGEST TAGS; do
+            [ -z "${VID:-}" ] && continue
+            if grep -qxF "${DIGEST}" protected_digests.txt; then
+              echo "[SKIP-PROTECTED] id=${VID} digest=${DIGEST} tags=${TAGS}"
+              continue
+            fi
+
+            if [ "${DRY_RUN}" = "true" ]; then
+              echo "[DRY-RUN WOULD DELETE] id=${VID} digest=${DIGEST} tags=${TAGS}"
+            else
+              echo "[DELETE] id=${VID} digest=${DIGEST} tags=${TAGS}"
+              gh api -X DELETE "/user/packages/container/${PKG}/versions/${VID}"
+              DELETED_COUNT=$((DELETED_COUNT + 1))
+            fi
+          done < candidates.txt
+
+          echo "=== Finished ${PKG}. Deleted: ${DELETED_COUNT} ==="
